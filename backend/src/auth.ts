@@ -1,9 +1,10 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import type { SignOptions } from "jsonwebtoken";
 import type { NextFunction, Request, Response } from "express";
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-in-production";
-const JWT_EXPIRES = process.env.JWT_EXPIRES_IN || "7d";
+const JWT_EXPIRES = (process.env.JWT_EXPIRES_IN || "7d") as SignOptions["expiresIn"];
 
 export function signToken(user: { id: string; email: string }) {
   return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, { expiresIn: JWT_EXPIRES });

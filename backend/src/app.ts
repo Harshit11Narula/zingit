@@ -3,7 +3,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import pino from "pino";
-import pinoHttp from "pino-http";
+import { pinoHttp } from "pino-http";
 import type { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { authRouter } from "./routes/auth.js";
