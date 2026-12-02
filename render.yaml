@@ -1,0 +1,55 @@
+# Render Blueprint: VoucherX B2B gift-voucher platform
+# API (Express + Prisma) + static React frontend + managed PostgreSQL.
+# Create via Render Dashboard -> New -> Blueprint, then pick this repo.
+
+databases:
+  - name: voucherx-db
+    databaseName: voucherx
+    plan: free
+    region: singapore
+
+services:
+  - type: web
+    name: voucherx-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: backend
+    healthCheckPath: /health
+    buildCommand: npm install && npx prisma generate && npm run build
+    startCommand: npx prisma db push --skip-generate && node dist/index.js
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: voucherx-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: VOUCHER_ENC_KEY
+        generateValue: true
+      - key: LOG_LEVEL
+        value: info
+      # Demo only: lets the Wallet page simulate NEFT top-ups.
+      # Set to "false" for any real deployment (it can credit wallets).
+      - key: ENABLE_DEV_ENDPOINTS
+        value: "true"
+      # Update if the static site gets a different URL (name collision).
+      - key: CORS_ORIGIN
+        value: https://voucherx-web.onrender.com
+
+  - type: web
+    name: voucherx-web
+    runtime: static
+    region: singapore
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://voucherx-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

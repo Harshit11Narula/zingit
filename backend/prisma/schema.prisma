@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// B2B tenant. A company owns a wallet, a virtual account, operators and requests.
+model Company {
+  id             String   @id @default(cuid())
+  legalName      String
+  displayName    String?
+  gstin          String?
+  pan            String?
+  billingAddress String?
+  contactEmail   String
+  contactPhone   String?
+  /// pending_kyc | active | suspended | rejected
+  kycStatus      String   @default("pending_kyc")
+  status         String   @default("active")
+  kycDocName     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  memberships    Membership[]
+  wallet         Wallet?
+  virtualAccount VirtualAccount?
+  requests       PurchaseRequest[]
+  invoices       Invoice[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  /// null = company user; platform_admin | platform_finance | platform_support
+  platformRole String?
+  createdAt    DateTime @default(now())
+
+  memberships      Membership[]
+  requestsMade     PurchaseRequest[] @relation("RequestedBy")
+  requestsApproved PurchaseRequest[] @relation("ApprovedBy")
+}
+
+model Membership {
+  id        String   @id @default(cuid())
+  userId    String
+  companyId String
+  /// company_admin | company_operator
+  role      String   @default("company_operator")
+  spendCap  Int?     // paise, optional per-operator cap
+  status    String   @default("active")
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+}
+
+/// Prepaid balance. All amounts are integer paise.
+model Wallet {
+  id               String   @id @default(cuid())
+  companyId        String   @unique
+  availableBalance Int      @default(0)
+  heldBalance      Int      @default(0)
+  updatedAt        DateTime @updatedAt
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries LedgerEntry[]
+}
+
+/// Immutable money movement. The ledger is the source of truth for balances.
+model LedgerEntry {
+  id             String   @id @default(cuid())
+  walletId       String
+  /// topup | hold | settle | release | refund | adjustment
+  type           String
+  /// credit | debit
+  direction      String
+  amount         Int
+  balanceAfter   Int
+  refType        String?
+  refId          String?
+  idempotencyKey String   @unique
+  memo           String?
+  createdAt      DateTime @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+}
+
+model VirtualAccount {
+  id              String   @id @default(cuid())
+  companyId       String   @unique
+  provider        String
+  providerVaId    String
+  vaNumber        String   @unique
+  ifsc            String
+  beneficiaryName String
+  status          String   @default("active")
+  createdAt       DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+/// Raw provider webhook, persisted for idempotency + audit.
+model PaymentEvent {
+  id          String   @id @default(cuid())
+  provider    String
+  eventId     String   @unique
+  type        String
+  payload     Json
+  /// received | processed | ignored | failed
+  status      String   @default("received")
+  processedAt DateTime?
+  createdAt   DateTime @default(now())
+}
+
+/// Purchasable catalog entry with per-brand rules.
+model Brand {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  category      String?
+  logoUrl       String?
+  minAmount     Int      @default(10000)   // paise
+  maxAmount     Int      @default(1000000) // paise
+  denominations Int[]    @default([])      // empty = open amount
+  discountPct   Int      @default(0)
+  active        Boolean  @default(true)
+  termsNote     String?
+  createdAt     DateTime @default(now())
+
+  requests       PurchaseRequest[]
+  issuedVouchers IssuedVoucher[]
+}
+
+model PurchaseRequest {
+  id              String   @id @default(cuid())
+  companyId       String
+  requestedById   String
+  brandId         String
+  quantity        Int      @default(1)
+  unitFaceValue   Int // paise
+  faceValueTotal  Int
+  discountAmount  Int      @default(0)
+  voucherCost     Int
+  gst             Int      @default(0)
+  totalCost       Int
+  /// pending_approval | approved | processing | fulfilled | rejected | failed | cancelled
+  status          String   @default("pending_approval")
+  approverId      String?
+  decidedAt       DateTime?
+  rejectionReason String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  requestedBy User            @relation("RequestedBy", fields: [requestedById], references: [id])
+  approver    User?           @relation("ApprovedBy", fields: [approverId], references: [id])
+  brand       Brand           @relation(fields: [brandId], references: [id])
+  vouchers    IssuedVoucher[]
+
+  @@index([companyId, status])
+}
+
+model IssuedVoucher {
+  id         String   @id @default(cuid())
+  requestId  String
+  brandId    String
+  codeEnc    String // AES-256-GCM, decrypted only on audited reveal
+  codeMasked String // safe-to-display mask, e.g. AMZN-****-4821
+  pinEnc     String?
+  faceValue  Int
+  expiry     String?
+  /// issued | delivered | redeemed | expired | void
+  status     String   @default("issued")
+  assignedTo String?
+  createdAt  DateTime @default(now())
+
+  request PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  brand   Brand           @relation(fields: [brandId], references: [id])
+
+  @@index([requestId])
+}
+
+model Invoice {
+  id           String   @id @default(cuid())
+  companyId    String
+  number       String   @unique
+  /// topup | purchase
+  kind         String
+  taxableValue Int
+  gst          Int
+  total        Int
+  status       String   @default("issued")
+  pdfUrl       String?
+  refId        String?
+  createdAt    DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  companyId String?
+  action    String
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}
