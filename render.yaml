@@ -35,6 +35,10 @@ services:
       # Set to "false" for any real deployment (it can credit wallets).
       - key: ENABLE_DEV_ENDPOINTS
         value: "true"
+      # Seeds demo accounts/brands on first boot only (skipped once users exist).
+      # Free plans have no Shell, so this replaces the manual seed step.
+      - key: AUTO_SEED
+        value: "true"
       # Update if the static site gets a different URL (name collision).
       - key: CORS_ORIGIN
         value: https://voucherx-web.onrender.com
